@@ -54,8 +54,10 @@ Each stage ships a verified baseline before adding the next layer of complexity:
 
 First we need to setup the linux namespaces, `ns-a` and `ns-b`
 
-`sudo ip netns add ns-a`
-`sudo ip netns add ns-b`
+```
+sudo ip netns add ns-a
+sudo ip netns add ns-b
+```
 
 These two name spaces will hold the virtual interfaces or the "dual links".
 
