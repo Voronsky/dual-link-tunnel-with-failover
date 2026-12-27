@@ -27,6 +27,8 @@ Each stage ships a verified baseline before adding the next layer of complexity:
 
 - [ ] **v1 — Single-Link UDP Pipe:** Provision `ns-a`/`ns-b` and both `veth` pairs, create a minimal CMake C++17 scaffold (`-Wall -Wextra`), open `tun0` with `IFF_NO_PI` and MTU `1400`, and forward raw IP packets over `10.1.0.0/24` with end-to-end `ping` working.
   - Use a single threaded 2-fd poll() loop to begin with.
+    - tun_fd , file-descriptor attached to the virtual NIC `tun0` in the kernel
+    - udp_fd, a UDP file-descriptor to bound to the underlay, that is the `veth-a1/10.1.0.1` in `ns-a` to `veth-b1/10.1.0.2` in `ns-b`
 - [ ] **v2 — `epoll` Loop & Fixed Wire Header:** Multiplex `tun0` and UDP sockets in a single-threaded level-triggered `epoll` loop, add a fixed network-byte-order header (`version/type`, `payload_len`, monotonic `seq` via `htons`/`htonl`), and verify with `ping`, `iperf3`, `curl`, and `nc`.
 - [ ] **v3 — Dual-Link Heartbeats & Failover:** Probe both `10.1.0.0/24` and `10.2.0.0/24` using `std::chrono::steady_clock`, fail over active outbound traffic on link-down errors or missed/degraded heartbeats, and use sequence-gated peer mirroring so late packets draining from a delayed queue cannot flap the return path.
 - [ ] **v4 — Zero-Copy Buffer Pool & AEAD:** Replace per-packet heap allocations with a reusable slab/view `Buffer<T>` and wrap frames with `libsodium` ChaCha20-Poly1305 AEAD, verifying authentication tags before updating active path or sequence state.
@@ -46,6 +48,45 @@ Each stage ships a verified baseline before adding the next layer of complexity:
 - `iproute2` (`ip`, `tc`)
 - Verification tools: `ping`, `iperf3`, `curl`, `nc`
 - `libsodium-dev` (required starting in v4)
+
+
+## Lab setup
+
+First we need to setup the linux namespaces, `ns-a` and `ns-b`
+
+`sudo ip netns add ns-a`
+`sudo ip netns add ns-b`
+
+These two name spaces will hold the virtual interfaces or the "dual links".
+
+Now we need to setup the links between the two
+
+`sudo ip link add name veth-a1 netns ns-a type veth peer veth-b1 netns ns-b`
+`sudo ip link add name veth-a2 netns ns-a type veth peer veth-b2 netns ns-b`
+
+Then we need to assign their IP addresses. veth-a1 -> veth-b1 is `10.1.0.1/24` -> `10.1.0.2/24` and `10.2.0.1/24` -> `10.2.0.2` for veth a2 and b2 respectively
+
+```
+sudo ip -n ns-a address add 10.1.0.1/24 dev veth-a1
+sudo ip -n ns-a address add 10.2.0.1/24 dev veth-a2
+sudo ip -n ns-a address add 10.1.0.2/24 dev veth-b1
+sudo ip -n ns-a address add 10.2.0.2/24 dev veth-b2
+```
+
+Lastly, we need to set them up **and loopback** in their respective network namespaces.
+
+```
+# loops set to UP
+sudo ip -n ns-a link set lo up
+sudo ip -n ns-b link set lo up
+
+# veths set to up
+sudo ip -n ns-a link set veth-a1 up
+sudo ip -n ns-a link set veth-a2 up
+
+sudo ip -n ns-b link set veth-b1 up
+sudo ip -n ns-b link set veth-b2 up
+```
 
 ## Build
 
