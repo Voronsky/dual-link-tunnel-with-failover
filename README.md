@@ -26,6 +26,7 @@ Two isolated Linux network namespaces (`ns-a` and `ns-b`) emulate independent ho
 Each stage ships a verified baseline before adding the next layer of complexity:
 
 - [ ] **v1 — Single-Link UDP Pipe:** Provision `ns-a`/`ns-b` and both `veth` pairs, create a minimal CMake C++17 scaffold (`-Wall -Wextra`), open `tun0` with `IFF_NO_PI` and MTU `1400`, and forward raw IP packets over `10.1.0.0/24` with end-to-end `ping` working.
+  - Use a single threaded 2-fd poll() loop to begin with.
 - [ ] **v2 — `epoll` Loop & Fixed Wire Header:** Multiplex `tun0` and UDP sockets in a single-threaded level-triggered `epoll` loop, add a fixed network-byte-order header (`version/type`, `payload_len`, monotonic `seq` via `htons`/`htonl`), and verify with `ping`, `iperf3`, `curl`, and `nc`.
 - [ ] **v3 — Dual-Link Heartbeats & Failover:** Probe both `10.1.0.0/24` and `10.2.0.0/24` using `std::chrono::steady_clock`, fail over active outbound traffic on link-down errors or missed/degraded heartbeats, and use sequence-gated peer mirroring so late packets draining from a delayed queue cannot flap the return path.
 - [ ] **v4 — Zero-Copy Buffer Pool & AEAD:** Replace per-packet heap allocations with a reusable slab/view `Buffer<T>` and wrap frames with `libsodium` ChaCha20-Poly1305 AEAD, verifying authentication tags before updating active path or sequence state.
@@ -51,10 +52,12 @@ Each stage ships a verified baseline before adding the next layer of complexity:
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
 cmake --build build
+```
 
 
 ## Tests
 
+```
 # Baseline connectivity & throughput (run across ns-a / ns-b on 10.0.0.1 <-> 10.0.0.2)
 ip netns exec ns-a ping -c 5 10.0.0.2
 
@@ -64,5 +67,9 @@ ip netns exec ns-a ip link set veth-a1 down
 # Gray failure injection (delay, jitter, and packet loss)
 ip netns exec ns-a tc qdisc add dev veth-a1 root netem delay 80ms 20ms loss 15%
 
+# bi-directionally too
+ip netns exec ns-b tc qdisc add dev veth-b1 root netem delay 80ms 20ms loss 15%
+
 # Clear netem impairment
 ip netns exec ns-a tc qdisc del dev veth-a1 root
+```
