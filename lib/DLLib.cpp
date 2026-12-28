@@ -17,7 +17,7 @@
 
 namespace dllib {
     /**
-     * Returns an FD to the created tun interface
+     * Returns an non-negative FD to the created tun interface, -1 if otherwise
      */
     int create_tun_fd(const std::string& if_name) {
         int tun_fd = -1;
@@ -64,7 +64,7 @@ namespace dllib {
         return tun_fd;
     }
 
-    // Returns a File Descriptor to a UDP socket connected to the remote peer address:port
+    // Returns a non-negative FD to a UDP socket connected to the remote peer address:port, -1 if otherwise
     int create_udp_fd(const std::string& local_ipaddr, uint16_t local_port, const std::string& peer_ipaddr, uint16_t peer_port){
         int sockfd = -1;
         struct sockaddr_in local_udp_sa = {};
@@ -109,17 +109,110 @@ namespace dllib {
             return -1;
         }
 
-
-        
-
-
-
         return sockfd;
     }
 
 
     // Assign the specific tun interface to the given IP address, netmask and MTU, and sets the interface link to UP
-    int configure_tun(const std::string& if_name, const std::string& ipaddr, const std::string& netmask, uint MTU){
+    // Returns 0 on success , -1 if otheriwse
+    int configure_tun(const std::string& if_name, const std::string& ipaddr, const std::string& netmask, int mtu){
+        struct ifreq tun = {};
+        struct sockaddr_in tun_sa = {};
+
+        if(if_name.length() >= IFNAMSIZ){
+            spdlog::error("interface name too long. Limited to < 16 characters");
+            // Invalid length
+            errno = EINVAL;
+            return -1;
+        }
+
+        // open the tun device as a file, which will communicate network traffic to userspace
+        auto tun_sock = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+        if(tun_sock == -1){
+            spdlog::error("Couldn't open TUN device as a file");
+            return -1;
+        }
+
+
+
+        // Set the name of the Tun interface we wish to modify
+        memcpy(tun.ifr_ifrn.ifrn_name, if_name.c_str(), if_name.length());
+        tun_sa.sin_family = AF_INET;
+
+        // Parse the desired Tun IP address to use
+        if(inet_pton(AF_INET, ipaddr.c_str(), &tun_sa.sin_addr)<=0){
+            spdlog::error("Error = {0} for {1}", std::strerror(errno), ipaddr);
+            close(tun_sock);
+            return -1;
+        }
+
+        // Set the IFREQ to use the address
+        memcpy(&tun.ifr_ifru.ifru_addr, &tun_sa, sizeof(tun_sa));
+
+        //Set the Tun interface to use the specified IP address
+        if(ioctl(tun_sock, SIOCSIFADDR, &tun)==-1){
+            spdlog::error("Failed to set interface {0}, error = {1}", if_name, std::strerror(errno));
+            close(tun_sock);
+            return -1;
+        }
+
+        // Set the name of the Tun interface we wish to modify
+        memset(&tun, 0, sizeof(struct ifreq));
+        memcpy(tun.ifr_ifrn.ifrn_name, if_name.c_str(), if_name.length());
+
+        // Parse the desired Tun Netmask to use
+        if(inet_pton(AF_INET, netmask.c_str(), &tun_sa.sin_addr)<=0){
+            spdlog::error("Error = {0} for {1}", std::strerror(errno), netmask);
+            close(tun_sock);
+            return -1;
+        }
+
+        // Set the IFREQ to use the Netmask
+        memcpy(&tun.ifr_ifru.ifru_netmask, &tun_sa, sizeof(tun_sa));
+
+
+        if(ioctl(tun_sock, SIOCSIFNETMASK, &tun)==-1){
+            spdlog::error("Failed to set interface netmask {0}, error = {1}", netmask, std::strerror(errno));
+            close(tun_sock);
+            return -1;
+        }
+
+
+        memset(&tun, 0, sizeof(struct ifreq));
+        memcpy(tun.ifr_ifrn.ifrn_name, if_name.c_str(), if_name.length());
+
+        //Set the Tun interface to use the specified MTU
+        tun.ifr_ifru.ifru_mtu = mtu;
+        if(ioctl(tun_sock, SIOCSIFMTU, &tun)==-1){
+            spdlog::error("Failed to set interface mtu {0}, error = {1}", mtu, std::strerror(errno));
+            close(tun_sock);
+            return -1;
+        }
+
+        memset(&tun, 0, sizeof(struct ifreq));
+        memcpy(tun.ifr_ifrn.ifrn_name, if_name.c_str(), if_name.length());
+
+        // Get the flags for the TUN interface so we can change them
+        if(ioctl(tun_sock, SIOCGIFFLAGS, &tun)==-1){
+            spdlog::error("Failed to get interface flags, error = {}", std::strerror(errno));
+            close(tun_sock);
+            return -1;
+        }
+
+        // Add these flags to whats already there
+        tun.ifr_ifru.ifru_flags |= IFF_UP | IFF_RUNNING;
+
+        //Set the Tun interface link to UP and RUNNING
+        if(ioctl(tun_sock, SIOCSIFFLAGS, &tun)==-1){
+            spdlog::error("Failed to set interface link to UP, eror = {}", std::strerror(errno));
+            close(tun_sock);
+            return -1;
+        }
+
+
+        
+        //Tunnel interface successfully configured
+        close(tun_sock);
         return 0;
     }
 }
