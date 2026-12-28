@@ -11,7 +11,7 @@ TEST(TestDLLib, pos_create_tun_fd) {
 }
 
 TEST(TestDLLib, neg_create_tun_with_long_ifc_name){
-    auto fd = dllib::create_tun_fd("abrahamlincoln!!");
+    auto fd = dllib::create_tun_fd("veth0987654321@@");
     EXPECT_EQ(fd,-1);
 
     // Close FD regardless
