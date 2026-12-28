@@ -63,7 +63,8 @@ namespace dllib {
     }
 
     // TODO: Implement
-    int create_udp_fd(){
+    int create_udp_fd(const std::string& local_ipaddr, u_int32_t local_port, std::string& peer_ipaddr, u_int32_t peer_port){
+
         return -1;
     };
 }
