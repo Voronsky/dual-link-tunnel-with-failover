@@ -71,8 +71,8 @@ Then we need to assign their IP addresses. veth-a1 -> veth-b1 is `10.1.0.1/24` -
 ```
 sudo ip -n ns-a address add 10.1.0.1/24 dev veth-a1
 sudo ip -n ns-a address add 10.2.0.1/24 dev veth-a2
-sudo ip -n ns-a address add 10.1.0.2/24 dev veth-b1
-sudo ip -n ns-a address add 10.2.0.2/24 dev veth-b2
+sudo ip -n ns-b address add 10.1.0.2/24 dev veth-b1
+sudo ip -n ns-b address add 10.2.0.2/24 dev veth-b2
 ```
 
 Lastly, we need to set them up **and loopback** in their respective network namespaces.
