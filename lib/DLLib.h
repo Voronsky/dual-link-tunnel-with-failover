@@ -1,8 +1,12 @@
-//TODO: Build out the library for this
-
+#ifndef DLLIB_H_
+#define DLLIB_H_
 #pragma once
-
+#include <string>
 namespace dllib {
-    /* TODO: Stuff*/
 
-};
+    int create_tun_fd(const std::string& ifc_name);
+    int create_udp_fd();
+
+}
+
+#endif
