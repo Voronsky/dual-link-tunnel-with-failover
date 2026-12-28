@@ -19,9 +19,9 @@ namespace dllib {
     /**
      * Returns an FD to the created tun interface
      */
-    int create_tun_fd(const std::string& ifc_name) {
+    int create_tun_fd(const std::string& if_name) {
         int tun_fd = -1;
-        size_t ifc_name_len = ifc_name.length();
+        size_t ifc_name_len = if_name.length();
         struct ifreq iff_req = {};
 
         // let's make sure the interface name < 16 chars
@@ -45,7 +45,7 @@ namespace dllib {
         // Set to tunnel interface, but don't prepend the 4-byte linux header at the front of a packet
         iff_req.ifr_flags = IFF_TUN | IFF_NO_PI;
         
-        memcpy(iff_req.ifr_name, ifc_name.c_str(), ifc_name.length());
+        memcpy(iff_req.ifr_name, if_name.c_str(), if_name.length());
 
         // Create the network interface name and state
         auto result = ioctl(tun_fd, TUNSETIFF, &iff_req);
@@ -98,12 +98,12 @@ namespace dllib {
         peer_udp_sa.sin_port = htons(peer_port);
 
         if (inet_pton(AF_INET, peer_ipaddr.c_str(), &peer_udp_sa.sin_addr)<=0){
-            spdlog::error("Error = {0} for {1}",std::strerror(errno), local_ipaddr);
+            spdlog::error("Error = {0} for {1}",std::strerror(errno), peer_ipaddr);
             close(sockfd);
             return -1;
         }
 
-        if(connect(sockfd, (struct sockaddr *)&peer_udp_sa, sizeof(peer_udp_sa))){
+        if(connect(sockfd, (struct sockaddr *)&peer_udp_sa, sizeof(peer_udp_sa)) == -1){
             spdlog::error("Error = {0} for {1}",std::strerror(errno), peer_ipaddr);
             close(sockfd);
             return -1;
@@ -115,5 +115,11 @@ namespace dllib {
 
 
         return sockfd;
+    }
+
+
+    // Assign the specific tun interface to the given IP address, netmask and MTU, and sets the interface link to UP
+    int configure_tun(const std::string& if_name, const std::string& ipaddr, const std::string& netmask, uint MTU){
+        return 0;
     }
 }
