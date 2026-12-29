@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 /**
+ * dltun executable
  * Arguments for this tool will be
  * 1 = Tunnel name
  * 2 = Tunnel ip
@@ -47,7 +48,7 @@ int main(int argc, char* argv[]) {
         return -1;
     }
 
-    // Setup the Tunnel Interface
+    // Setup the Tunnel Interface and get the kernel handle to it
     auto tun_fd = dllib::create_tun_fd(tun_name);
     if(tun_fd == -1){
         spdlog::error("Failed to create Tunnel file descriptor!");
@@ -60,7 +61,7 @@ int main(int argc, char* argv[]) {
         return -1;
     }
 
-    // Setup the UDP connection to the other side
+    // Setup the UDP connection to the other side and get the kernel handle to it
     auto udp_fd = dllib::create_udp_fd(local_ip, local_port, peer_ip, peer_port);
     if(udp_fd == -1){
         spdlog::error("Failed to setup UDP connection!");
@@ -69,10 +70,11 @@ int main(int argc, char* argv[]) {
     }
 
     fds[0].fd = tun_fd;
-    fds[0].events = POLLIN;
+    fds[0].events = POLLIN; //Tell poll() that when the tunnel has got incoming data, be ready to do something about it
     fds[1].fd = udp_fd;
-    fds[1].events = POLLIN;
+    fds[1].events = POLLIN; //Tell poll() that when the UDP relay has incoming data, be ready to do something about it
 
+    spdlog::info("Tunnel {} configured and active!", tun_name);
     while (true){
         int n = poll(fds.data(), fds.size(), -1);
 
@@ -86,6 +88,7 @@ int main(int argc, char* argv[]) {
 
         }
 
+        //We need to use bitmask operations to say whenever something has occurred in the specific kernel handle and it's got data ready to read
         if(fds[0].revents & POLLIN){
             ssize_t bytes = read(tun_fd, buf.data(), buf.size());
             if (bytes>0){
@@ -96,6 +99,8 @@ int main(int argc, char* argv[]) {
             }
         }
 
+        //We need to use bitmask operations to say whenever something has occurred in the specific kernel handle 
+        //and it's got data ready to write out through the tunnel
         if(fds[1].revents & POLLIN){
             ssize_t bytes = recv(udp_fd, buf.data(), buf.size(), 0);
             if(bytes>0){

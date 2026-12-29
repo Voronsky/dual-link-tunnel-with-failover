@@ -17,6 +17,7 @@
 
 namespace dllib {
     /**
+     * Creates an interface with the given name.
      * Returns an non-negative FD to the created tun interface, -1 if otherwise
      */
     int create_tun_fd(const std::string& if_name) {
@@ -64,7 +65,8 @@ namespace dllib {
         return tun_fd;
     }
 
-    // Returns a non-negative FD to a UDP socket connected to the remote peer address:port, -1 if otherwise
+    // Creates a Socket FD to use to UDP relay to send data through.
+    // Returns a non-negative Sock FD to a UDP socket connected to the remote peer address:port, -1 if otherwise
     int create_udp_fd(const std::string& local_ipaddr, uint16_t local_port, const std::string& peer_ipaddr, uint16_t peer_port){
         int sockfd = -1;
         struct sockaddr_in local_udp_sa = {};
@@ -81,12 +83,14 @@ namespace dllib {
         local_udp_sa.sin_family = AF_INET;
         local_udp_sa.sin_port = htons(local_port);
 
+        //Parse the ip address string
         if (inet_pton(AF_INET, local_ipaddr.c_str(), &local_udp_sa.sin_addr)<=0){
             spdlog::error("Error = {0} for {1}",std::strerror(errno), local_ipaddr);
             close(sockfd);
             return -1;
         }
 
+        //Bind
         if(bind(sockfd, (struct sockaddr *)&local_udp_sa, sizeof(local_udp_sa)) == -1){
             spdlog::error("Unable to bind to socket, error = {}", std::strerror(errno));
             close(sockfd);
@@ -113,7 +117,7 @@ namespace dllib {
     }
 
 
-    // Assign the specific tun interface to the given IP address, netmask and MTU, and sets the interface link to UP
+    // Configures the specific tun interface to the given IP address, netmask and MTU, and sets the interface link to UP
     // Returns 0 on success , -1 if otheriwse
     int configure_tun(const std::string& if_name, const std::string& ipaddr, const std::string& netmask, int mtu){
         struct ifreq tun = {};
@@ -134,7 +138,6 @@ namespace dllib {
         }
 
 
-
         // Set the name of the Tun interface we wish to modify
         memcpy(tun.ifr_ifrn.ifrn_name, if_name.c_str(), if_name.length());
         tun_sa.sin_family = AF_INET;
@@ -146,7 +149,7 @@ namespace dllib {
             return -1;
         }
 
-        // Set the IFREQ to use the address
+        // Set the sockaddr_in we made, and copy that into the ifrequest struct
         memcpy(&tun.ifr_ifru.ifru_addr, &tun_sa, sizeof(tun_sa));
 
         //Set the Tun interface to use the specified IP address
@@ -161,13 +164,14 @@ namespace dllib {
         memcpy(tun.ifr_ifrn.ifrn_name, if_name.c_str(), if_name.length());
 
         // Parse the desired Tun Netmask to use
+        // Since a netmask uses IPv4 format, we are going to treat it as the ip address for parsing
         if(inet_pton(AF_INET, netmask.c_str(), &tun_sa.sin_addr)<=0){
             spdlog::error("Error = {0} for {1}", std::strerror(errno), netmask);
             close(tun_sock);
             return -1;
         }
 
-        // Set the IFREQ to use the Netmask
+        // Set the struct to use the netmask
         memcpy(&tun.ifr_ifru.ifru_netmask, &tun_sa, sizeof(tun_sa));
 
 
@@ -193,6 +197,7 @@ namespace dllib {
         memcpy(tun.ifr_ifrn.ifrn_name, if_name.c_str(), if_name.length());
 
         // Get the flags for the TUN interface so we can change them
+        // Originally they were setup with the TUNSETIFF flags, so we need to preserve this and not delete it
         if(ioctl(tun_sock, SIOCGIFFLAGS, &tun)==-1){
             spdlog::error("Failed to get interface flags, error = {}", std::strerror(errno));
             close(tun_sock);
@@ -208,10 +213,9 @@ namespace dllib {
             close(tun_sock);
             return -1;
         }
-
-
         
         //Tunnel interface successfully configured
+        //Close socket so we aren't leaking.
         close(tun_sock);
         return 0;
     }
