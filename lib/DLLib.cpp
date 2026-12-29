@@ -1,4 +1,3 @@
-/* TODO: Implement with stuff later */
 #include <arpa/inet.h>
 #include <cstring>
 #include "DLLib.h"

@@ -10,6 +10,8 @@ namespace dllib {
 
     enum class PacketType: uint8_t{
         DATA = 1,
+        HEARTBEAT_PING = 2,
+        HEARTBEAT_PONG = 3
     };
 
     /**
@@ -22,6 +24,7 @@ namespace dllib {
      * Byte 2-3 = Payload length
      * Byte 4-7 = Monotonic Counter to number every packet ever sent
      */
+    // Custom header prepended to the payload
     struct WireHeader{
         uint8_t version = kProtocolVersion;
         dllib::PacketType type = dllib::PacketType::DATA;
