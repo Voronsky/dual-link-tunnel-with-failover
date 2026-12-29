@@ -7,6 +7,7 @@ target_sources(dltun
 target_link_libraries(dltun
     PRIVATE
         DLLib
+        spdlog::spdlog
 )
 
 target_compile_options(dltun PRIVATE -Wall -Wextra)
