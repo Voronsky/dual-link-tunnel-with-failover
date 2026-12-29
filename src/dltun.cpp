@@ -2,7 +2,8 @@
 #include <array>
 #include <cerrno>
 #include "DLLib.h"
-#include <poll.h>
+#include "LinkManagement.h"
+#include <chrono>
 #include "spdlog/spdlog.h"
 #include <sys/epoll.h>
 #include <sys/socket.h>
@@ -17,16 +18,21 @@
  * 4 = Local Port
  * 5 = Peer IP
  * 6 = Peer Port
+ * 7 = Secondary Local IP
+ * 8 = Secondary Local Port
+ * 9 = Secondary Peer IP
+ * 10 = Secondary Peer Port
  */
 int main(int argc, char* argv[]) {
     std::array<struct epoll_event, 8> events{};
     std::array<uint8_t, 2048> buf{};
-    std::string helper{"execution: ./dltun tunnel_name tunnel_ip local_ip local_port peer_ip_peer_port"};
+    std::string helper{"execution: ./dltun tunnel_name tunnel_ip primary_local_ip primary_local_port primary_peer_ip primary_peer_port \
+        secondary_local_ip secondary_local_port secondary_peer_ip secondary_peer_port"};
     std::string netmask = "255.255.255.0";
     struct epoll_event ev{};
     int mtu = 1400;
 
-    if(argc !=7){
+    if(argc !=11){
         spdlog::critical("Missing arguments!\n{}", helper);
         return -1;
     }
@@ -38,15 +44,29 @@ int main(int argc, char* argv[]) {
     std::string peer_ip(argv[5]);
     auto peer_port = std::stoul(argv[6]);
 
+    std::string secondary_local_ip{argv[7]};
+    auto secondary_local_port = std::stoul(argv[8]);
+    std::string secondary_peer_ip{argv[9]};
+    auto secondary_peer_port = std::stoul(argv[10]);
 
 
-    if (local_port > 65535 || local_port <= 0){
+
+    if (local_port > 65535 || local_port == 0){
         spdlog::error("invalid port range, must be between 1 and 65535");
         return -1;
     }
 
-    if (peer_port > 65535 || peer_port <= 0){
+    if (peer_port > 65535 || peer_port == 0){
         spdlog::error("invalid peer port range, must be between 1 and 65535");
+        return -1;
+    }
+
+    if (secondary_local_port > 65535 || secondary_local_port == 0){
+        spdlog::error("invalid secondary local port range, must be between 1 and 65535");
+        return -1;
+    }
+    if (secondary_peer_port > 65535 || secondary_peer_port == 0){
+        spdlog::error("invalid secondary peer port range, must be between 1 and 65535");
         return -1;
     }
 
