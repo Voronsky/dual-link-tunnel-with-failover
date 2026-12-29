@@ -2,13 +2,27 @@
 
 A small learning exercise implementing a dual-link Layer 3 `TUN`-over-UDP tunnel in C++17 with active/standby failover to preserve upper-layer TCP traffic (`iperf3`, `curl`, `nc`) across link degradation and hard outages.
 
+## AI Disclosure
+Gemini was used to help come up with this lab exercise for my own learning. `AGENTS.md` has the guard rails set to render it a 'boots'(fan of https://boots.dev) / guided learning exercise
+
 ## Problem Statement
 
-Single-path tunnels break or stall active application sessions when an underlying link drops packets or goes down. This project builds a clean-room, single-host Linux networking lab to explore resilient multi-path transport without VM or container overhead:
+Over a given single path connection, if the link goes down so do all of the packets sent over that path. My goal was to build a lab where I can make resilient multi-path transports without needing a VM or a container. 
 
 - **No TCP-over-TCP meltdown:** Inner IP packets (carrying ICMP, TCP, or UDP) are encapsulated over best-effort UDP rather than a second stateful TCP stream.
 - **No per-packet striping:** Under normal conditions, 100% of data traffic traverses one active lane while lightweight heartbeats monitor both paths, preventing out-of-order arrivals that trigger inner TCP Fast Retransmit slowdowns.
 - **Hard and gray failure detection:** Path health uses monotonic `std::chrono::steady_clock` deadlines and fixed latency/loss ceilings rather than adaptive widening timeouts so failover triggers promptly on both hard link cuts and silent packet loss.
+
+
+## Results
+### Sender side
+![alt text](image.png)
+
+### Receiver side
+![alt text](image-1.png)
+
+### Iperf test with failover
+![alt text](image-2.png)
 
 ## Lab Topology
 
@@ -25,15 +39,15 @@ Two isolated Linux network namespaces (`ns-a` and `ns-b`) emulate independent ho
 
 Each stage ships a verified baseline before adding the next layer of complexity:
 
-- [ ] **v1 — Single-Link UDP Pipe:** Provision `ns-a`/`ns-b` and both `veth` pairs, create a minimal CMake C++17 scaffold (`-Wall -Wextra`), open `tun0` with `IFF_NO_PI` and MTU `1400`, and forward raw IP packets over `10.1.0.0/24` with end-to-end `ping` working.
+- [x] **v1 — Single-Link UDP Pipe:** Provision `ns-a`/`ns-b` and both `veth` pairs, create a minimal CMake C++17 scaffold (`-Wall -Wextra`), open `tun0` with `IFF_NO_PI` and MTU `1400`, and forward raw IP packets over `10.1.0.0/24` with end-to-end `ping` working.
   - Use a single threaded 2-fd poll() loop to begin with.
     - tun_fd , file-descriptor attached to the virtual NIC `tun0` in the kernel
     - udp_fd, a UDP file-descriptor to bound to the underlay, that is the `veth-a1/10.1.0.1` in `ns-a` to `veth-b1/10.1.0.2` in `ns-b`
-- [ ] **v2 — `epoll` Loop & Fixed Wire Header:** Multiplex `tun0` and UDP sockets in a single-threaded level-triggered `epoll` loop, add a fixed network-byte-order header (`version/type`, `payload_len`, monotonic `seq` via `htons`/`htonl`), and verify with `ping`, `iperf3`, `curl`, and `nc`.
-- [ ] **v3 — Dual-Link Heartbeats & Failover:** Probe both `10.1.0.0/24` and `10.2.0.0/24` using `std::chrono::steady_clock`, fail over active outbound traffic on link-down errors or missed/degraded heartbeats, and use sequence-gated peer mirroring so late packets draining from a delayed queue cannot flap the return path.
+- [x] **v2 — `epoll` Loop & Fixed Wire Header:** Multiplex `tun0` and UDP sockets in a single-threaded level-triggered `epoll` loop, add a fixed network-byte-order header (`version/type`, `payload_len`, monotonic `seq` via `htons`/`htonl`), and verify with `ping`, `iperf3`, `curl`, and `nc`.
+- [x] **v3 — Dual-Link Heartbeats & Failover:** Probe both `10.1.0.0/24` and `10.2.0.0/24` using `std::chrono::steady_clock`, fail over active outbound traffic on link-down errors or missed/degraded heartbeats, and use sequence-gated peer mirroring so late packets draining from a delayed queue cannot flap the return path.
 - [ ] **v4 — Zero-Copy Buffer Pool & AEAD:** Replace per-packet heap allocations with a reusable slab/view `Buffer<T>` and wrap frames with `libsodium` ChaCha20-Poly1305 AEAD, verifying authentication tags before updating active path or sequence state.
 
-## Key Engineering Constraints
+## Key Engineering Constraints (as proposed by Gemini)
 
 - **`IFF_NO_PI` on `tun0`:** Strips the 4-byte Linux packet-information header so reads and writes start directly at the IP header.
 - **1400-byte MTU budget:** Reserves headroom for outer IP, outer UDP, custom framing header, and the future ChaCha20-Poly1305 tag to avoid underlay fragmentation.
@@ -52,6 +66,8 @@ Each stage ships a verified baseline before adding the next layer of complexity:
 
 ## Lab setup
 
+_NOTE_: _A script was devised in `scripts/` folder to set this up_
+
 First we need to setup the linux namespaces, `ns-a` and `ns-b`
 
 ```
@@ -63,8 +79,11 @@ These two name spaces will hold the virtual interfaces or the "dual links".
 
 Now we need to setup the links between the two
 
-`sudo ip link add name veth-a1 netns ns-a type veth peer veth-b1 netns ns-b`
-`sudo ip link add name veth-a2 netns ns-a type veth peer veth-b2 netns ns-b`
+```
+sudo ip link add name veth-a1 netns ns-a type veth peer veth-b1 netns ns-b
+sudo ip link add name veth-a2 netns ns-a type veth peer veth-b2 netns ns-b
+
+```
 
 Then we need to assign their IP addresses. veth-a1 -> veth-b1 is `10.1.0.1/24` -> `10.1.0.2/24` and `10.2.0.1/24` -> `10.2.0.2` for veth a2 and b2 respectively
 
