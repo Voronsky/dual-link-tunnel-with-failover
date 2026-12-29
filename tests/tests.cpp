@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include <unistd.h>
 #include "DLLib.h"
+#include "LinkManagement.h"
 #include <array>
 
 TEST(TestDLLib, pos_create_tun_fd) {
@@ -106,4 +107,32 @@ TEST(TestDLLlib, neg_serialize_header_nullptr_and_small_buffer){
     std::array<uint8_t, 4> buf{};
     EXPECT_FALSE(dllib::serialize_header(wh, buf.data(), buf.size()));
     EXPECT_FALSE(dllib::serialize_header(wh, nullptr, 8));
+}
+
+TEST(TestLinkMgmt, failover_on_send_error){
+    std::chrono::milliseconds();
+    auto fc = LinkMgmt::FailoverController();
+    size_t link = 0; // Primary link
+    fc.on_send_error(link);
+    EXPECT_EQ(fc.active_link(), 1);
+    EXPECT_FALSE(fc.link_health(link).healthy);
+    
+}
+
+TEST(TestLinkMgmt, failover_on_overdue_ping){
+    auto fc = LinkMgmt::FailoverController();
+    auto t0 = std::chrono::steady_clock::now();
+    fc.record_ping_sent(0, t0);
+    fc.evaluate(t0 + std::chrono::milliseconds(80));
+    // We swapped to the secondary/failover
+    EXPECT_EQ(fc.active_link(),1);
+}
+
+TEST(TestLinkMgmt, delayed_responses){
+    auto fc = LinkMgmt::FailoverController();
+
+    fc.on_data_received(1, 105);
+    EXPECT_EQ(fc.active_link(), 1);
+    fc.on_data_received(0, 102);
+    EXPECT_EQ(fc.active_link(), 1);
 }
