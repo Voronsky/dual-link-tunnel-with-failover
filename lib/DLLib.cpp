@@ -219,4 +219,50 @@ namespace dllib {
         close(tun_sock);
         return 0;
     }
+
+    bool serialize_header(const WireHeader& hdr, uint8_t* out, size_t out_len){
+        if(out==nullptr){
+            return false;
+        }
+
+        if(out_len<kHeaderSize){
+            return false;
+        }
+
+        // Byte 0 = Version
+        out[0] = hdr.version;
+
+        // Byte 1 = Packet Kind
+        out[1] = static_cast<uint8_t>(hdr.type);
+
+        // Byte 2-3 = Payload length
+        // So, starting from offset 2
+        // write the next two bytes to be the payload length
+        uint16_t p_len = htons(hdr.payload_len);
+
+        std::memcpy(out + 2,&p_len, sizeof(p_len));
+        uint32_t seq = htonl(hdr.seq);
+
+        // Byte 4-7 = Monotonic Counter
+        // Starting at offset 4
+        // write the next 3 bytes to be the monotonic counter (sequence)
+        std::memcpy(out + 4, &seq, sizeof(seq));
+        return true;
+    }
+
+
+    bool deserialize_header(const uint8_t* in, size_t in_len, WireHeader& out){
+        if(in==nullptr || in_len < kHeaderSize){
+            return false;
+        }
+
+        out.version = static_cast<uint8_t>(in[0]);
+        out.type = static_cast<dllib::PacketType>(in[1]);
+        std::memcpy(&out.payload_len, &in[2], sizeof(out.payload_len));
+        out.payload_len = ntohs(out.payload_len);
+        std::memcpy(&out.seq, &in[4], sizeof(out.seq));
+        out.seq = ntohl(out.seq);
+
+        return true;
+    }
 }
