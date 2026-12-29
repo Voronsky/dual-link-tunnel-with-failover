@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include <unistd.h>
 #include "DLLib.h"
+#include <array>
 
 TEST(TestDLLib, pos_create_tun_fd) {
     int fd = dllib::create_tun_fd("tun0");
@@ -60,6 +61,47 @@ TEST(TestDLLlib, neg_configure_tun_malformed_netmask){
 }
 
 TEST(TestDLLlib, neg_configure_tun_not_exist){
-    auto success = dllib::configure_tun("tun10","10.0.0.1", "255.255.255.0", 1400);
+    auto success = dllib::configure_tun("tun99","10.0.0.1", "255.255.255.0", 1400);
     EXPECT_EQ(success, -1);
+}
+
+TEST(TestDLLlib, pos_serialize_header){
+    dllib::WireHeader wh;
+    wh.payload_len = 0x0102;
+    wh.seq = 0x12345678;
+    std::array<uint8_t, dllib::kHeaderSize> out{};
+    EXPECT_TRUE(dllib::serialize_header(wh, out.data(), out.size()));
+    EXPECT_EQ(out[0], 1);
+    EXPECT_EQ(out[1], static_cast<uint8_t>(dllib::PacketType::DATA));
+    EXPECT_EQ(out[2], 0x01);
+    EXPECT_EQ(out[3], 0x02);
+    EXPECT_EQ(out[4], 0x12);
+    EXPECT_EQ(out[5], 0x34);
+    EXPECT_EQ(out[6], 0x56);
+    EXPECT_EQ(out[7], 0x78);
+
+}
+
+TEST(TestDLLlib, pos_deserialize_header){
+    dllib::WireHeader wh;
+    dllib::WireHeader decoded;
+    wh.payload_len = 0x0102;
+    wh.seq = 0x12345678;
+    std::array<uint8_t, dllib::kHeaderSize> in{};
+    dllib::serialize_header(wh, in.data(), in.size());
+    dllib::deserialize_header(in.data(), in.size(), decoded);
+    EXPECT_EQ(wh.version, 1);
+    EXPECT_EQ(wh.type, dllib::PacketType::DATA);
+    EXPECT_EQ(wh.payload_len, 0x0102);
+    EXPECT_EQ(wh.seq, 0x12345678);
+
+
+    
+}
+
+TEST(TestDLLlib, neg_serialize_header_nullptr_and_small_buffer){
+    dllib::WireHeader wh;
+    std::array<uint8_t, 4> buf{};
+    EXPECT_FALSE(dllib::serialize_header(wh, buf.data(), buf.size()));
+    EXPECT_FALSE(dllib::serialize_header(wh, nullptr, 8));
 }
