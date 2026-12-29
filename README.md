@@ -3,7 +3,7 @@
 A small learning exercise implementing a dual-link Layer 3 `TUN`-over-UDP tunnel in C++17 with active/standby failover to preserve upper-layer TCP traffic (`iperf3`, `curl`, `nc`) across link degradation and hard outages.
 
 ## AI Disclosure
-Gemini was used to help come up with this lab exercise for my own learning. `AGENTS.md` has the guard rails set to render it a 'boots'(fan of https://boots.dev) / guided learning exercise
+Gemini was used to help come up with this lab exercise for my own learning. `AGENTS.md` has the guard rails set to render to a 'boots'-kind of approach(inspired by https://boot.dev) / guided learning exercise
 
 ## Problem Statement
 
