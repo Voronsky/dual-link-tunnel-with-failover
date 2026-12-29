@@ -7,6 +7,7 @@ target_sources(test-dltun
 target_link_libraries(test-dltun
     PRIVATE
         DLLib
+        LinkMgmt
         GTest::gtest_main
 )
 

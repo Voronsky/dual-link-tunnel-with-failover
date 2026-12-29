@@ -125,7 +125,11 @@ int main(int argc, char* argv[]) {
                     dllib::WireHeader tx_hdr{};
                     tx_hdr.payload_len = static_cast<uint16_t>(bytes);
                     tx_hdr.seq = ++tx_seq;
+
+                    // prepend our wireheader at the front of the payload that is going to be sent down the UDP relay
                     dllib::serialize_header(tx_hdr, buf.data(), dllib::kHeaderSize);
+
+                    // Send down the UDP relay the entire payload, now length of 92, which includes our wire header at the front of it or first 8 bytes
                     send(udp_fd, buf.data(), dllib::kHeaderSize + bytes, 0);
                 }else{
                     spdlog::error("An error occurred while reading from Tunnel");
@@ -134,9 +138,13 @@ int main(int argc, char* argv[]) {
             }
 
             if(events[i].data.fd == udp_fd && (events[i].events & EPOLLIN)){
+
+                // Read the whole thing which will include our wire header we need to strip out at the front
                 ssize_t bytes = recv(udp_fd, buf.data(), buf.size(), 0);
                 if(bytes>0){
                     dllib::WireHeader rx_hdr{};
+
+                    // Strip it out
                     if(!dllib::deserialize_header(buf.data(), static_cast<size_t>(bytes), rx_hdr)){
                         spdlog::critical("Unable to parse Wire header!");
                         continue;
@@ -153,6 +161,8 @@ int main(int argc, char* argv[]) {
                         spdlog::error("Payload received does not match our wire header!");
                         continue;
                     }
+
+                    // Write from payload offset + 8 until the end, everything that came after the wire header back into the tunnel back out
                     write(tun_fd, buf.data()+dllib::kHeaderSize, rx_hdr.payload_len);
                 } else {
                     if(errno==ECONNREFUSED || errno==EINTR){

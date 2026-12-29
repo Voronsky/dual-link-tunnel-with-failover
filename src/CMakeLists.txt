@@ -6,6 +6,7 @@ target_sources(dltun
 
 target_link_libraries(dltun
     PRIVATE
+        LinkMgmt
         DLLib
         spdlog::spdlog
 )

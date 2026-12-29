@@ -40,6 +40,7 @@ TEST(TestDLLib, neg_create_udp_fd_malformed_ip_address){
 TEST(TestDLLlib, pos_configure_tun){
     auto fd = dllib::create_tun_fd("tun0");
     auto success = dllib::configure_tun("tun0","10.0.0.1", "255.255.255.0", 1400);
+
     EXPECT_GE(success,0);
 
     // Test passed
@@ -49,6 +50,7 @@ TEST(TestDLLlib, pos_configure_tun){
 TEST(TestDLLlib, neg_configure_tun_malformed_ip_address){
     auto fd = dllib::create_tun_fd("tun0");
     auto success = dllib::configure_tun("tun0","10.00.1", "255.255.255.0", 1400);
+
     EXPECT_EQ(success, -1);
     close(fd);
 }
