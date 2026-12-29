@@ -26,6 +26,7 @@
 int main(int argc, char* argv[]) {
     std::array<struct epoll_event, 8> events{};
     std::array<uint8_t, 2048> buf{};
+    std::array<int, 2> udp_fds{-1, -1};
     std::string helper{"execution: ./dltun tunnel_name tunnel_ip primary_local_ip primary_local_port primary_peer_ip primary_peer_port \
         secondary_local_ip secondary_local_port secondary_peer_ip secondary_peer_port"};
     std::string netmask = "255.255.255.0";
@@ -51,6 +52,7 @@ int main(int argc, char* argv[]) {
 
 
 
+    // Validate the port inputs
     if (local_port > 65535 || local_port == 0){
         spdlog::error("invalid port range, must be between 1 and 65535");
         return -1;
@@ -91,10 +93,20 @@ int main(int argc, char* argv[]) {
         return -1;
     }
 
+    //Setup secondary/failover connection
+    auto secondary_udp_fd = dllib::create_udp_fd(secondary_local_ip, secondary_local_port, secondary_peer_ip, secondary_peer_port);
+    if(secondary_udp_fd == -1){
+        spdlog::error("Failed to setup UDP connection!");
+        close(tun_fd);
+        close(udp_fd);
+        return -1;
+    }
 
-
+    udp_fds[0] = udp_fd;
+    udp_fds[1] = secondary_udp_fd;
 
     spdlog::info("Tunnel {} configured and active!", tun_name);
+    spdlog::info("UDP Relay sockets established!", tun_name);
 
 
     int epoll_fd = epoll_create1(0);
@@ -102,11 +114,12 @@ int main(int argc, char* argv[]) {
         spdlog::critical("Failed to create poll");
         close(tun_fd);
         close(udp_fd);
+        close(secondary_udp_fd);
         return -1;
     }
 
 
-    for(int fd: {tun_fd, udp_fd}){
+    for(int fd: {tun_fd, udp_fd, secondary_udp_fd}){
         ev.data.fd = fd;
         ev.events = EPOLLIN;
 
@@ -115,6 +128,7 @@ int main(int argc, char* argv[]) {
             spdlog::critical("epoll_ctl error = {}", std::strerror(errno));
             close(tun_fd);
             close(udp_fd);
+            close(secondary_udp_fd);
             close(epoll_fd);
             return -1;
         }
@@ -123,11 +137,14 @@ int main(int argc, char* argv[]) {
 
 
     uint32_t tx_seq = 0;
+    LinkMgmt::FailoverController controller{};
+    std::chrono::steady_clock::time_point last_heartbeat_sent = std::chrono::steady_clock::now();
+    constexpr std::chrono::milliseconds kHeartbeatInterval{100};
 
     while (true){
         
         // Will return the number of file descriptors ready , or zero if things timedout. -1 means a failure
-        int n = epoll_wait(epoll_fd, events.data(), static_cast<int>(events.size()), -1);
+        int n = epoll_wait(epoll_fd, events.data(), static_cast<int>(events.size()), 20);
         if (n == -1){
             if(errno==EINTR){
                 continue;
@@ -150,17 +167,28 @@ int main(int argc, char* argv[]) {
                     dllib::serialize_header(tx_hdr, buf.data(), dllib::kHeaderSize);
 
                     // Send down the UDP relay the entire payload, now length of 92, which includes our wire header at the front of it or first 8 bytes
-                    send(udp_fd, buf.data(), dllib::kHeaderSize + bytes, 0);
+                    if(send(udp_fds[controller.active_link()], buf.data(), dllib::kHeaderSize + bytes, 0)==-1){
+
+                        // We hit an error trying to send it down a link
+                        int err = errno;
+                        spdlog::error("Encountered an error while sending it down current active link, error = {}", strerror(err));
+                        if(err == ENETUNREACH || err == ENETDOWN || err == EHOSTUNREACH){
+                            controller.on_send_error(controller.active_link());
+                            spdlog::warn("Switched over to failover");
+                        }
+                    }
                 }else{
                     spdlog::error("An error occurred while reading from Tunnel");
                     break;
                 }
             }
 
-            if(events[i].data.fd == udp_fd && (events[i].events & EPOLLIN)){
+            if((events[i].data.fd == udp_fds[0] || events[i].data.fd == udp_fds[1]) && (events[i].events & EPOLLIN)){
 
                 // Read the whole thing which will include our wire header we need to strip out at the front
-                ssize_t bytes = recv(udp_fd, buf.data(), buf.size(), 0);
+                std::size_t link_idx = (events[i].data.fd == udp_fds[0]) ? 0:1;
+
+                ssize_t bytes = recv(udp_fds[link_idx], buf.data(), buf.size(), 0);
                 if(bytes>0){
                     dllib::WireHeader rx_hdr{};
 
@@ -173,17 +201,36 @@ int main(int argc, char* argv[]) {
                         spdlog::error("Unsupported version detected");
                         continue;
                     }
-                    if(rx_hdr.type != dllib::PacketType::DATA){
-                        spdlog::error("Unsupported Packet Type received");
-                        continue;
-                    }
                     if(static_cast<size_t>(bytes) != dllib::kHeaderSize + rx_hdr.payload_len){
                         spdlog::error("Payload received does not match our wire header!");
                         continue;
                     }
+                    switch(rx_hdr.type){
+                        case dllib::PacketType::DATA:
+                            controller.on_data_received(link_idx, rx_hdr.seq);
+                            // Write from payload offset + 8 until the end, everything that came after the wire header back into the tunnel back out
+                            write(tun_fd, buf.data()+dllib::kHeaderSize, rx_hdr.payload_len);
+                            break;
+                        case dllib::PacketType::HEARTBEAT_PING:
+                            {
+                                dllib::WireHeader pong_hdr{};
+                                std::array<std::uint8_t, dllib::kHeaderSize> pong_buf{};
+                                pong_hdr.version = dllib::kProtocolVersion;
+                                pong_hdr.type = dllib::PacketType::HEARTBEAT_PONG;
+                                pong_hdr.payload_len = 0;
+                                pong_hdr.seq = rx_hdr.seq;
+                                dllib::serialize_header(pong_hdr, pong_buf.data(), pong_buf.size());
+                                send(udp_fds[link_idx], pong_buf.data(), pong_buf.size(), 0);
+                                break;
+                            }
+                        case dllib::PacketType::HEARTBEAT_PONG:
+                            controller.on_pong(link_idx, rx_hdr.seq, std::chrono::steady_clock::now());
+                            break;
+                        default:
+                            continue;
+                    }
+                    
 
-                    // Write from payload offset + 8 until the end, everything that came after the wire header back into the tunnel back out
-                    write(tun_fd, buf.data()+dllib::kHeaderSize, rx_hdr.payload_len);
                 } else {
                     if(errno==ECONNREFUSED || errno==EINTR){
                         spdlog::warn("Connection refused while trying to receive via the UDP relay. Continuing...");
@@ -195,6 +242,36 @@ int main(int argc, char* argv[]) {
                 }   
             }
         }
+
+        // Send a HEARTBEAT PING down the link
+        auto now = std::chrono::steady_clock::now();
+        if(now - last_heartbeat_sent >= kHeartbeatInterval){
+            last_heartbeat_sent = now;
+            for (size_t link_idx = 0 ; link_idx < udp_fds.size(); link_idx++){
+                auto ping_seq = controller.record_ping_sent(link_idx, now);
+                dllib::WireHeader ping_hdr;
+                std::array<uint8_t, dllib::kHeaderSize> ping_buf{};
+                ping_hdr.version = dllib::kProtocolVersion;
+                ping_hdr.payload_len = 0;
+                ping_hdr.type = dllib::PacketType::HEARTBEAT_PING;
+                ping_hdr.seq = ping_seq;
+
+                dllib::serialize_header(ping_hdr, ping_buf.data(), ping_buf.size());
+                if(send(udp_fds[link_idx], ping_buf.data(), ping_buf.size(), 0)==-1){
+                    int err = errno;
+                    if(err == ENETUNREACH || err == ENETDOWN || err == EHOSTUNREACH){
+                        controller.on_send_error(link_idx);
+                    }
+                }
+
+            }
+        }
+
+        auto prev_active = controller.active_link();
+        controller.evaluate(now);
+        if(controller.active_link() != prev_active){
+            spdlog::warn("Failover! Active link is now {} -> {}", prev_active, controller.active_link());
+        }
         
     }
 
@@ -204,6 +281,7 @@ int main(int argc, char* argv[]) {
     spdlog::info("Tunnel shutting down!");
     close(tun_fd);
     close(udp_fd);
+    close(secondary_udp_fd);
     close(epoll_fd);
     return 0;
 }
