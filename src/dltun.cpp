@@ -73,63 +73,52 @@ int main(int argc, char* argv[]) {
     }
 
     // Setup the Tunnel Interface and get the kernel handle to it
-    auto tun_fd = dllib::create_tun_fd(tun_name);
-    if(tun_fd == -1){
+    auto tun_fd = dllib::UniqueFd(dllib::create_tun_fd(tun_name));
+    if(tun_fd.get() == -1){
         spdlog::error("Failed to create Tunnel file descriptor!");
         return -1;
     }
     auto tun = dllib::configure_tun(tun_name, tun_ip, netmask, mtu);
     if(tun != 0){
         spdlog::error("Failed to configure the Tunnel interface!");
-        close(tun_fd);
         return -1;
     }
 
     // Setup the UDP connection to the other side and get the kernel handle to it
-    auto udp_fd = dllib::create_udp_fd(local_ip, local_port, peer_ip, peer_port);
-    if(udp_fd == -1){
+    auto udp_fd = dllib::UniqueFd(dllib::create_udp_fd(local_ip, local_port, peer_ip, peer_port));
+    if(udp_fd.get() == -1){
         spdlog::error("Failed to setup UDP connection!");
-        close(tun_fd);
         return -1;
     }
 
     //Setup secondary/failover connection
-    auto secondary_udp_fd = dllib::create_udp_fd(secondary_local_ip, secondary_local_port, secondary_peer_ip, secondary_peer_port);
-    if(secondary_udp_fd == -1){
+    auto secondary_udp_fd = dllib::UniqueFd(dllib::create_udp_fd(secondary_local_ip, secondary_local_port, secondary_peer_ip, secondary_peer_port));
+    if(secondary_udp_fd.get() == -1){
         spdlog::error("Failed to setup UDP connection!");
-        close(tun_fd);
-        close(udp_fd);
         return -1;
     }
 
-    udp_fds[0] = udp_fd;
-    udp_fds[1] = secondary_udp_fd;
+    udp_fds[0] = udp_fd.get();
+    udp_fds[1] = secondary_udp_fd.get();
 
     spdlog::info("Tunnel {} configured and active!", tun_name);
     spdlog::info("UDP Relay sockets established!", tun_name);
 
 
-    int epoll_fd = epoll_create1(0);
-    if(epoll_fd == -1){
+    auto epoll_fd = dllib::UniqueFd(epoll_create1(0));
+    if(epoll_fd.get() == -1){
         spdlog::critical("Failed to create poll");
-        close(tun_fd);
-        close(udp_fd);
-        close(secondary_udp_fd);
         return -1;
     }
 
 
-    for(int fd: {tun_fd, udp_fd, secondary_udp_fd}){
+    for(int fd: {tun_fd.get(), udp_fd.get(), secondary_udp_fd.get()}){
         ev.data.fd = fd;
         ev.events = EPOLLIN;
 
         // Pass these descriptors to the kernel's internal event watch list
-        if(epoll_ctl(epoll_fd,EPOLL_CTL_ADD, fd, &ev)==-1){
+        if(epoll_ctl(epoll_fd.get(),EPOLL_CTL_ADD, fd, &ev)==-1){
             spdlog::critical("epoll_ctl error = {}", std::strerror(errno));
-            close(tun_fd);
-            close(udp_fd);
-            close(secondary_udp_fd);
-            close(epoll_fd);
             return -1;
         }
     }
@@ -144,7 +133,7 @@ int main(int argc, char* argv[]) {
     while (true){
         
         // Will return the number of file descriptors ready , or zero if things timedout. -1 means a failure
-        int n = epoll_wait(epoll_fd, events.data(), static_cast<int>(events.size()), 20);
+        int n = epoll_wait(epoll_fd.get(), events.data(), static_cast<int>(events.size()), 20);
         if (n == -1){
             if(errno==EINTR){
                 continue;
@@ -156,8 +145,8 @@ int main(int argc, char* argv[]) {
 
         //We need to use bitmask operations to say whenever something has occurred in the specific kernel handle and it's got data ready to read
         for (int i =0; i < n; i++){
-            if(events[i].data.fd == tun_fd && (events[i].events & EPOLLIN)){
-                ssize_t bytes = read(tun_fd, buf.data()+dllib::kHeaderSize, buf.size() - dllib::kHeaderSize);
+            if(events[i].data.fd == tun_fd.get() && (events[i].events & EPOLLIN)){
+                ssize_t bytes = read(tun_fd.get(), buf.data()+dllib::kHeaderSize, buf.size() - dllib::kHeaderSize);
                 if (bytes>0){
                     dllib::WireHeader tx_hdr{};
                     tx_hdr.payload_len = static_cast<uint16_t>(bytes);
@@ -209,7 +198,7 @@ int main(int argc, char* argv[]) {
                         case dllib::PacketType::DATA:
                             controller.on_data_received(link_idx, rx_hdr.seq);
                             // Write from payload offset + 8 until the end, everything that came after the wire header back into the tunnel back out
-                            write(tun_fd, buf.data()+dllib::kHeaderSize, rx_hdr.payload_len);
+                            write(tun_fd.get(), buf.data()+dllib::kHeaderSize, rx_hdr.payload_len);
                             break;
                         case dllib::PacketType::HEARTBEAT_PING:
                             {
@@ -279,9 +268,5 @@ int main(int argc, char* argv[]) {
 
     // Shutting down
     spdlog::info("Tunnel shutting down!");
-    close(tun_fd);
-    close(udp_fd);
-    close(secondary_udp_fd);
-    close(epoll_fd);
     return 0;
 }

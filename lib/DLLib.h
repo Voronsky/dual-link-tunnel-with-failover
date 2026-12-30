@@ -8,6 +8,22 @@ namespace dllib {
     constexpr size_t kHeaderSize = 8;
     constexpr uint8_t kProtocolVersion = 1;
 
+    // File Descriptor manager that closes its' socket when deconstructor gets called.
+    // Follows the Rule-Of-Five approach
+    class UniqueFd {
+        public:
+            explicit UniqueFd(int fd = -1); // File Descriptor manager that closes its' socket when deconstructor gets called.
+            ~UniqueFd();
+            int get() const; // Returns the fd being managed
+            explicit operator bool() const;
+            UniqueFd(const UniqueFd&) = delete;
+            UniqueFd& operator=(const UniqueFd& other) = delete;
+            UniqueFd(UniqueFd&& other) noexcept;
+            UniqueFd& operator=(UniqueFd&& other) noexcept;
+        private:
+            int fd_ = -1;
+    };
+
     enum class PacketType: uint8_t{
         DATA = 1,
         HEARTBEAT_PING = 2,

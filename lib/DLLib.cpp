@@ -10,11 +10,41 @@
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include "spdlog/spdlog.h"
-
+#include <utility>
 
 
 
 namespace dllib {
+
+    UniqueFd::UniqueFd(int fd){
+        fd_ = fd;
+    }
+
+    UniqueFd::~UniqueFd(){
+        if(fd_ >= 0) close(fd_);
+    }
+
+    int UniqueFd::get() const{
+        return fd_;
+    }
+
+    UniqueFd::operator bool() const{
+        return fd_ >= 0;
+    }
+
+    UniqueFd::UniqueFd(UniqueFd&& other) noexcept{
+        fd_ = std::exchange(other.fd_, -1);
+    }
+
+    UniqueFd& UniqueFd::operator=(UniqueFd&& other) noexcept {
+        if(this != &other){
+            if(fd_>=0){
+                close(fd_);
+            }
+            fd_ = std::exchange(other.fd_, -1);
+        }
+        return *this;
+    }
     /**
      * Creates an interface with the given name.
      * Returns an non-negative FD to the created tun interface, -1 if otherwise
